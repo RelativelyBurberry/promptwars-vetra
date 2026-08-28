@@ -20,17 +20,26 @@ import {
   X,
   ShieldCheck,
   AlertTriangle,
-  Zap
+  Zap,
+  Volume2,
+  VolumeX,
+  FileCode,
+  Layers
 } from 'lucide-react'
 import * as THREE from 'three'
 import {
-  MOCK_CANDIDATE,
-  INITIAL_AGENTS,
-  DEBATE_EVENTS,
-  MOCK_FINAL_DECISION,
+  buildCandidateProfile,
+  runTechnicalAgent,
+  runExperienceAgent,
+  runGrowthAgent,
+  runRiskAgent,
+  runDebate,
+  runFinalReasoning,
+  RAW_EVIDENCE,
   AgentOutput,
   DebateEvent,
   FinalDecision,
+  CandidateProfile,
   PipelineStage,
   PipelineEvent
 } from '@/lib/pipeline'
@@ -38,9 +47,9 @@ import {
 function AICore({ stage }: { stage: string }) {
   const group = useMemo(() => new THREE.Group(), [])
   
-  const isAnalyzing = stage.includes('ANALYZING') || stage.includes('BUILDING')
+  const isAnalyzing = stage.includes('ANALYSIS') || stage.includes('PROFILE')
   const isDebating = stage.includes('DEBATE')
-  const isComplete = stage === 'COMPLETE' || stage === 'FINAL_DECISION'
+  const isComplete = stage === 'COMPLETE' || stage === 'FINAL_DECISION_GENERATED'
 
   const rotationSpeed = isDebating ? 0.55 : isAnalyzing ? 0.38 : isComplete ? 0.18 : 0.24
   const emissiveIntensity = isDebating ? 4.2 : isAnalyzing ? 3.5 : 2.4
@@ -144,14 +153,25 @@ export default function VetraDemo() {
   const [logs, setLogs] = useState<string[]>([])
   const [progressPct, setProgressPct] = useState(0)
   const [isFast, setIsFast] = useState(false)
-  
-  // Agent states
-  const [agentOutputs, setAgentOutputs] = useState<AgentOutput[]>(INITIAL_AGENTS)
+
+  // Candidate Profile State
+  const [profile, setProfile] = useState<CandidateProfile>(buildCandidateProfile())
+
+  // Agent States
+  const [agentOutputs, setAgentOutputs] = useState<AgentOutput[]>([
+    runTechnicalAgent(profile),
+    runExperienceAgent(profile),
+    runGrowthAgent(profile),
+    runRiskAgent(profile)
+  ])
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null)
   
-  // Debate messages
+  // Debate States
   const [displayedDebateEvents, setDisplayedDebateEvents] = useState<DebateEvent[]>([])
-  const [finalDecision, setFinalDecision] = useState<FinalDecision>(MOCK_FINAL_DECISION)
+  const [isPlayingAudio, setIsPlayingAudio] = useState(false)
+  const [finalDecision, setFinalDecision] = useState<FinalDecision>(
+    runFinalReasoning(profile, agentOutputs, runDebate(profile, agentOutputs))
+  )
   const [expandedEvidence, setExpandedEvidence] = useState<string | null>(null)
 
   const eventSourceRef = useRef<EventSource | null>(null)
@@ -164,11 +184,14 @@ export default function VetraDemo() {
     }, 650)
   }
 
-  // Cleanup event source
+  // Cleanup EventSource & SpeechSynthesis on unmount
   useEffect(() => {
     return () => {
       if (eventSourceRef.current) {
         eventSourceRef.current.close()
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
       }
     }
   }, [])
@@ -179,12 +202,14 @@ export default function VetraDemo() {
       const res = await fetch('/api/evaluate', { method: 'POST' })
       const data = await res.json()
       setEvaluationId(data.evaluation_id)
+      if (data.profile) setProfile(data.profile)
       
-      // Reset agent statuses
-      setAgentOutputs(
-        INITIAL_AGENTS.map((a) => ({
+      // Reset agent statuses to WAITING for intake stage
+      setAgentOutputs((prev) =>
+        prev.map((a) => ({
           ...a,
-          status: 'WAITING'
+          status: 'WAITING',
+          currentScore: a.initialScore
         }))
       )
       setDisplayedDebateEvents([])
@@ -192,12 +217,12 @@ export default function VetraDemo() {
       
       transition(targetScreen)
     } catch (err) {
-      console.error('Failed to start evaluation API:', err)
+      console.error('Failed to initialize API:', err)
       transition(targetScreen)
     }
   }
 
-  // Stream pipeline events
+  // Stream Pipeline Events
   const startPipelineStream = (evalId: string) => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close()
@@ -221,61 +246,55 @@ export default function VetraDemo() {
           setActiveAgentId(payload.agent)
         }
 
-        // Update Agent States based on pipeline stage
-        if (payload.stage === 'TECHNICAL_ANALYZING') {
+        // Update Agent States based on fine-grained stages
+        if (payload.stage === 'TECHNICAL_ANALYSIS_STARTED') {
           setAgentOutputs((prev) =>
-            prev.map((a) =>
-              a.id === 'technical' ? { ...a, status: 'ANALYZING' } : a
-            )
+            prev.map((a) => (a.id === 'technical' ? { ...a, status: 'ANALYZING' } : a))
           )
-        } else if (payload.stage === 'HR_ANALYZING') {
+        } else if (payload.stage === 'TECHNICAL_OPINION_LOCKED') {
           setAgentOutputs((prev) =>
-            prev.map((a) =>
-              a.id === 'technical'
-                ? { ...a, status: 'COMPLETE' }
-                : a.id === 'experience'
-                ? { ...a, status: 'ANALYZING' }
-                : a
-            )
+            prev.map((a) => (a.id === 'technical' ? { ...a, status: 'COMPLETE' } : a))
           )
-        } else if (payload.stage === 'HIRING_MANAGER_ANALYZING') {
+        } else if (payload.stage === 'EXPERIENCE_ANALYSIS_STARTED') {
           setAgentOutputs((prev) =>
-            prev.map((a) =>
-              a.id === 'experience'
-                ? { ...a, status: 'COMPLETE' }
-                : a.id === 'growth'
-                ? { ...a, status: 'ANALYZING' }
-                : a
-            )
+            prev.map((a) => (a.id === 'experience' ? { ...a, status: 'ANALYZING' } : a))
           )
-        } else if (payload.stage === 'SKEPTIC_ANALYZING') {
+        } else if (payload.stage === 'EXPERIENCE_OPINION_LOCKED') {
           setAgentOutputs((prev) =>
-            prev.map((a) =>
-              a.id === 'growth'
-                ? { ...a, status: 'COMPLETE' }
-                : a.id === 'risk'
-                ? { ...a, status: 'ANALYZING' }
-                : a
-            )
+            prev.map((a) => (a.id === 'experience' ? { ...a, status: 'COMPLETE' } : a))
           )
-        } else if (payload.stage === 'INDEPENDENT_ANALYSIS_COMPLETE') {
+        } else if (payload.stage === 'GROWTH_ANALYSIS_STARTED') {
           setAgentOutputs((prev) =>
-            prev.map((a) => ({ ...a, status: 'COMPLETE' }))
+            prev.map((a) => (a.id === 'growth' ? { ...a, status: 'ANALYZING' } : a))
           )
+        } else if (payload.stage === 'GROWTH_OPINION_LOCKED') {
+          setAgentOutputs((prev) =>
+            prev.map((a) => (a.id === 'growth' ? { ...a, status: 'COMPLETE' } : a))
+          )
+        } else if (payload.stage === 'RISK_ANALYSIS_STARTED') {
+          setAgentOutputs((prev) =>
+            prev.map((a) => (a.id === 'risk' ? { ...a, status: 'ANALYZING' } : a))
+          )
+        } else if (payload.stage === 'RISK_OPINION_LOCKED' || payload.stage === 'INDEPENDENT_ANALYSIS_COMPLETE') {
+          setAgentOutputs((prev) => prev.map((a) => ({ ...a, status: 'COMPLETE' })))
           setActiveAgentId(null)
         } else if (payload.stage === 'DEBATE_STARTED') {
-          setDisplayedDebateEvents([DEBATE_EVENTS[0]])
-        } else if (payload.stage === 'DEBATE_ROUND_1') {
-          setDisplayedDebateEvents([DEBATE_EVENTS[0], DEBATE_EVENTS[1], DEBATE_EVENTS[2]])
+          const debate = runDebate(profile, agentOutputs)
+          setDisplayedDebateEvents([debate[0]])
+        } else if (payload.stage === 'DEBATE_CHALLENGE') {
+          const debate = runDebate(profile, agentOutputs)
+          setDisplayedDebateEvents([debate[0], debate[1]])
+        } else if (payload.stage === 'DEBATE_CONFIDENCE_REVISED') {
+          const debate = runDebate(profile, agentOutputs)
+          setDisplayedDebateEvents([debate[0], debate[1], debate[2]])
           // Update Technical agent revised score
           setAgentOutputs((prev) =>
-            prev.map((a) =>
-              a.id === 'technical' ? { ...a, currentScore: 74 } : a
-            )
+            prev.map((a) => (a.id === 'technical' ? { ...a, currentScore: 74 } : a))
           )
-        } else if (payload.stage === 'DEBATE_ROUND_2' || payload.stage === 'DEBATE_COMPLETE') {
-          setDisplayedDebateEvents(DEBATE_EVENTS)
-        } else if (payload.stage === 'FINAL_DECISION' && payload.data) {
+        } else if (payload.stage === 'DEBATE_COMPLETE') {
+          const debate = runDebate(profile, agentOutputs)
+          setDisplayedDebateEvents(debate)
+        } else if (payload.stage === 'FINAL_DECISION_GENERATED' && payload.data) {
           setFinalDecision(payload.data)
         } else if (payload.stage === 'COMPLETE') {
           es.close()
@@ -300,18 +319,57 @@ export default function VetraDemo() {
     startPipelineStream(evaluationId)
   }
 
-  // Handle reset
+  // Voice Debate Audio Playback (SpeechSynthesis)
+  const toggleDebateAudio = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+
+    if (isPlayingAudio) {
+      window.speechSynthesis.cancel()
+      setIsPlayingAudio(false)
+      return
+    }
+
+    const eventsToSpeak = displayedDebateEvents.length > 0 ? displayedDebateEvents : runDebate(profile, agentOutputs)
+    setIsPlayingAudio(true)
+
+    eventsToSpeak.forEach((event, index) => {
+      const utterance = new SpeechSynthesisUtterance(`${event.speaker} says: ${event.message}`)
+      
+      // Assign distinct voice pitches per persona
+      if (event.color === 'teal') { utterance.pitch = 0.9; utterance.rate = 1.05 }
+      else if (event.color === 'rose') { utterance.pitch = 1.2; utterance.rate = 1.1 }
+      else if (event.color === 'gold') { utterance.pitch = 1.0; utterance.rate = 0.95 }
+      else { utterance.pitch = 1.1; utterance.rate = 1.0 }
+
+      if (index === eventsToSpeak.length - 1) {
+        utterance.onend = () => setIsPlayingAudio(false)
+      }
+
+      window.speechSynthesis.speak(utterance)
+    })
+  }
+
+  // Handle Reset
   const handleReset = async () => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close()
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setIsPlayingAudio(false)
     await fetch('/api/evaluate/reset', { method: 'POST' }).catch(() => {})
     setEvaluationId(null)
     setUploaded(false)
     setPipelineStage('INTAKE')
     setLogs([])
     setProgressPct(0)
-    setAgentOutputs(INITIAL_AGENTS)
+    setAgentOutputs([
+      runTechnicalAgent(profile),
+      runExperienceAgent(profile),
+      runGrowthAgent(profile),
+      runRiskAgent(profile)
+    ])
     setDisplayedDebateEvents([])
     setScreen(0)
   }
@@ -341,7 +399,8 @@ export default function VetraDemo() {
               color: isFast ? 'var(--teal)' : 'var(--muted)',
               padding: '2px 8px',
               borderRadius: '4px',
-              fontSize: '10px'
+              fontSize: '10px',
+              cursor: 'pointer'
             }}
           >
             <Zap size={10} style={{ display: 'inline', marginRight: '4px' }} />
@@ -396,21 +455,22 @@ export default function VetraDemo() {
           </section>
         )}
 
-        {/* SCREEN 1: INTAKE & PROFILE BUILDING */}
+        {/* SCREEN 1: CANDIDATE INTAKE & PROFILE BUILDER */}
         {screen === 1 && (
           <section className="flow-section">
             <div className="section-heading">
-              <div className="eyebrow">01 / candidate intake</div>
+              <div className="eyebrow">01 / candidate intake & profile builder</div>
               <h2>
                 Give the agents
                 <br />
                 <em>something real.</em>
               </h2>
               <p>
-                Drop a resume and a role brief. VETRA will build a shared context before each agent
-                forms an independent view.
+                Drop a resume and a role brief. VETRA will build a neutral shared evidence context
+                before each agent forms an independent view.
               </p>
             </div>
+
             <div className="intake-grid">
               <div
                 className={`upload-zone ${uploaded ? 'uploaded' : ''}`}
@@ -431,32 +491,44 @@ export default function VetraDemo() {
                   </span>
                 )}
               </div>
+
               <div className="role-card">
                 <div className="card-label">
                   <FileText size={14} /> role brief
                 </div>
-                <h3>Senior Product Engineer</h3>
+                <h3>{profile.role}</h3>
                 <p>
                   Build the operating system for a new category of creative tools. You will shape
                   foundational systems and the team around them.
                 </p>
-                <div className="tag-row">
-                  {MOCK_CANDIDATE.skills.slice(0, 3).map((skill) => (
-                    <span key={skill}>{skill}</span>
-                  ))}
+
+                {/* Candidate Profile Evidence Context */}
+                <div style={{ marginTop: '16px', borderTop: '1px dashed var(--line)', paddingTop: '12px' }}>
+                  <span style={{ font: '10px var(--font-mono)', color: 'var(--teal)', textTransform: 'uppercase' }}>
+                    <Layers size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                    Extracted Neutral Evidence Context ({profile.evidence.length} items linked)
+                  </span>
+                  <div className="tag-row" style={{ marginTop: '8px' }}>
+                    {profile.skills.map((s) => (
+                      <span key={s.name} title={`Linked to evidence: ${s.evidence_ids.join(', ')}`}>
+                        {s.name} <small style={{ opacity: 0.6 }}>[{s.evidence_ids.length}]</small>
+                      </span>
+                    ))}
+                  </div>
                 </div>
+
                 <button className="edit-link" onClick={() => setUploaded(true)}>
-                  <RotateCcw size={13} /> use default packet (Maya Chen)
+                  <RotateCcw size={13} /> use default packet ({profile.candidate})
                 </button>
               </div>
             </div>
 
-            {/* Extraction logs bar */}
+            {/* Live Pipeline Extraction Log */}
             {logs.length > 0 && (
               <div className="notice" style={{ marginTop: '20px' }}>
                 <BrainCircuit size={15} />
                 <div>
-                  <strong>Pipeline Log:</strong> {logs[logs.length - 1]}
+                  <strong>Profile Builder Log:</strong> {logs[logs.length - 1]}
                 </div>
               </div>
             )}
@@ -486,12 +558,12 @@ export default function VetraDemo() {
               </div>
               <div className="candidate-chip">
                 <UserRound size={15} />
-                <span>{MOCK_CANDIDATE.candidate}</span>
-                <small>{MOCK_CANDIDATE.role}</small>
+                <span>{profile.candidate}</span>
+                <small>{profile.role}</small>
               </div>
             </div>
 
-            {/* Real-time pipeline status indicator */}
+            {/* Pipeline State Banner */}
             {logs.length > 0 && (
               <div
                 className="notice"
@@ -500,7 +572,7 @@ export default function VetraDemo() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span className="pulse-dot" />
                   <span>
-                    <strong>Stage:</strong> {pipelineStage.toLowerCase().replace(/_/g, ' ')} —{' '}
+                    <strong>State:</strong> {pipelineStage.toLowerCase().replace(/_/g, ' ')} —{' '}
                     {logs[logs.length - 1]}
                   </span>
                 </div>
@@ -508,13 +580,14 @@ export default function VetraDemo() {
               </div>
             )}
 
+            {/* 4 Independent Agent Cards */}
             <div className="agent-grid">
               {agentOutputs.map((agent) => {
                 const isActive = activeAgentId === agent.id || agent.status === 'ANALYZING'
                 const isDone = agent.status === 'COMPLETE'
                 return (
                   <article
-                    className={`agent-card ${agent.color} ${isActive ? 'active-analyzing' : ''}`}
+                    className={`agent-card ${agent.color}`}
                     key={agent.name}
                     style={{
                       borderColor: isActive ? 'var(--teal)' : undefined,
@@ -527,16 +600,15 @@ export default function VetraDemo() {
                       <span className="agent-lock">
                         {isDone ? (
                           <>
-                            <ShieldCheck size={12} style={{ color: 'var(--teal)' }} /> opinion
-                            locked
+                            <ShieldCheck size={12} style={{ color: 'var(--teal)' }} /> OPINION LOCKED
                           </>
                         ) : isActive ? (
                           <>
-                            <span className="pulse-dot" /> evaluating...
+                            <span className="pulse-dot" /> EVALUATING...
                           </>
                         ) : (
                           <>
-                            <LockKeyhole size={12} /> queued
+                            <LockKeyhole size={12} /> QUEUED
                           </>
                         )}
                       </span>
@@ -546,13 +618,13 @@ export default function VetraDemo() {
                     <p className="agent-role">{agent.role}</p>
 
                     <div className="meter-label">
-                      <span>confidence</span>
-                      <strong>{agent.currentScore}%</strong>
+                      <span>initial confidence</span>
+                      <strong>{agent.initialScore}%</strong>
                     </div>
                     <div className="meter">
                       <i
                         style={{
-                          width: `${isDone || isActive ? agent.currentScore : 0}%`,
+                          width: `${isDone || isActive ? agent.initialScore : 0}%`,
                           transition: 'width 0.8s ease'
                         }}
                       />
@@ -569,31 +641,40 @@ export default function VetraDemo() {
                         style={{
                           background: 'none',
                           border: 'none',
-                          color: 'var(--muted)',
+                          color: 'var(--teal)',
                           font: '10px var(--font-mono)',
                           cursor: 'pointer',
                           textDecoration: 'underline'
                         }}
                       >
-                        {agent.evidence.length} evidence refs
+                        {agent.evidence.length} evidence citations
                       </button>
                     </div>
 
+                    {/* Grounding Evidence Inspector */}
                     {expandedEvidence === agent.id && (
                       <div
                         style={{
                           marginTop: '12px',
-                          padding: '8px',
-                          background: 'rgba(0,0,0,0.3)',
+                          padding: '10px',
+                          background: '#090b16',
                           border: '1px solid var(--line)',
-                          fontSize: '10px',
+                          fontSize: '11px',
                           color: '#c9cede'
                         }}
                       >
-                        <strong>Grounding Evidence:</strong>
+                        <strong style={{ color: 'var(--teal)', display: 'block', marginBottom: '4px' }}>
+                          Grounded Evidence Citations:
+                        </strong>
                         {agent.evidence.map((ev) => (
-                          <div key={ev.id} style={{ marginTop: '4px' }}>
-                            • [{ev.source}{ev.timestamp ? ` @ ${ev.timestamp}` : ''}]: &quot;{ev.quote}&quot;
+                          <div key={ev.evidence_id} style={{ marginTop: '6px', borderBottom: '1px dashed #252b42', paddingBottom: '4px' }}>
+                            <span style={{ color: 'var(--gold)', font: '10px var(--font-mono)' }}>
+                              [{ev.evidence_id}]
+                            </span>{' '}
+                            &quot;{ev.quote}&quot;
+                            <div style={{ color: 'var(--muted)', fontSize: '10px', marginTop: '2px' }}>
+                              Reason: {ev.reason}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -603,11 +684,12 @@ export default function VetraDemo() {
               })}
             </div>
 
-            <div className="notice">
+            {/* Lock Guarantee Banner */}
+            <div className="notice" style={{ borderColor: 'var(--teal)' }}>
               <LockKeyhole size={15} />
               <span>
-                Agents have not seen each other&apos;s opinions. Their initial views are strictly
-                independent.
+                <strong>LOCKED VIEW GUARANTEE:</strong> Each agent evaluated candidate profile in
+                strict isolation. No agent has seen another agent&apos;s score, opinion, or reasoning prior to debate.
               </span>
             </div>
 
@@ -625,51 +707,80 @@ export default function VetraDemo() {
         {/* SCREEN 3: DEBATE */}
         {screen === 3 && (
           <section className="flow-section">
-            <div className="section-heading">
-              <div className="eyebrow">03 / agent debate</div>
-              <h2>
-                Where opinions
-                <br />
-                <em>get sharper.</em>
-              </h2>
-              <p>
-                Agents can challenge evidence, expose gaps, and revise their confidence. The
-                decision is shaped here — not averaged.
-              </p>
+            <div className="section-heading split">
+              <div>
+                <div className="eyebrow">03 / agent debate</div>
+                <h2>
+                  Where opinions
+                  <br />
+                  <em>get sharper.</em>
+                </h2>
+                <p>
+                  Agents challenge claims, expose evidence gaps, and revise their confidence. The
+                  decision is shaped here — never averaged.
+                </p>
+              </div>
+
+              {/* Bonus Voice Debate Controller */}
+              <button
+                onClick={toggleDebateAudio}
+                style={{
+                  background: isPlayingAudio ? '#11252b' : 'transparent',
+                  border: '1px solid var(--teal)',
+                  color: 'var(--teal)',
+                  padding: '8px 14px',
+                  borderRadius: '4px',
+                  font: '11px var(--font-mono)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}
+              >
+                {isPlayingAudio ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                {isPlayingAudio ? 'Pause Debate Audio' : '▶ Play Debate Audio (Voice Bonus)'}
+              </button>
             </div>
 
             <div className="debate-layout">
               <div className="debate-thread">
                 <div className="thread-line" />
-                {(displayedDebateEvents.length > 0 ? displayedDebateEvents : DEBATE_EVENTS).map(
+                {(displayedDebateEvents.length > 0 ? displayedDebateEvents : runDebate(profile, agentOutputs)).map(
                   (msg) => (
                     <div className="message" key={msg.id}>
                       <span className={`message-avatar ${msg.color}`}>
-                        {msg.agent.charAt(0)}
+                        {msg.speaker.charAt(0)}
                       </span>
                       <div>
                         <div className="message-meta">
-                          <strong>{msg.agent}</strong>
+                          <strong>{msg.speaker}</strong>
+                          <span style={{ color: 'var(--teal)', textTransform: 'uppercase' }}>
+                            [{msg.event_type}]
+                          </span>
                           <span>{msg.timestamp}</span>
                         </div>
                         <p>{msg.message}</p>
-                        {msg.revisedScore && (
+                        
+                        {msg.confidence_change && (
                           <span className="revision">
-                            <RotateCcw size={12} /> confidence revised · {msg.revisedScore.from}% →{' '}
-                            {msg.revisedScore.to}%
+                            <RotateCcw size={12} /> CONFIDENCE REVISED · {msg.confidence_change.from}% →{' '}
+                            {msg.confidence_change.to}%
                           </span>
                         )}
+
                         {msg.claimRef && (
                           <span
                             style={{
-                              display: 'inline-block',
-                              marginTop: '4px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              marginTop: '6px',
                               color: 'var(--rose)',
                               font: '10px var(--font-mono)'
                             }}
                           >
-                            <AlertTriangle size={11} style={{ display: 'inline', marginRight: '4px' }} />
-                            Challenged claim: Live DB migration ownership
+                            <AlertTriangle size={11} />
+                            Challenged Evidence Ref [{msg.evidence_ids.join(', ')}]
                           </span>
                         )}
                       </div>
@@ -684,8 +795,8 @@ export default function VetraDemo() {
                 </div>
                 <h3>Evidence over consensus.</h3>
                 <p>
-                  Every claim must point back to candidate evidence. Agents can change their minds,
-                  but never hide why.
+                  Every claim points to candidate evidence. Agents can change their minds, but
+                  never hide why.
                 </p>
                 <div className="debate-rule">
                   <span>3</span>
@@ -695,6 +806,7 @@ export default function VetraDemo() {
                   <span>1</span>
                   <small>confidence revised (82% → 74%)</small>
                 </div>
+
                 <div
                   style={{
                     marginTop: '20px',
@@ -731,7 +843,7 @@ export default function VetraDemo() {
           </section>
         )}
 
-        {/* SCREEN 4: FINAL DECISION */}
+        {/* SCREEN 4: FINAL DECISION & REPORT */}
         {screen === 4 && (
           <section className="flow-section report-section">
             <div className="report-top">
@@ -754,57 +866,38 @@ export default function VetraDemo() {
             <div className="report-grid">
               <div className="report-card">
                 <div className="card-label">
-                  <Sparkles size={14} /> final reasoning
+                  <Sparkles size={14} /> final reasoning engine
                 </div>
                 <p>{finalDecision.reasoning}</p>
 
-                <div style={{ marginTop: '20px', display: 'grid', gap: '10px' }}>
-                  <div>
-                    <span
-                      style={{
-                        font: '10px var(--font-mono)',
-                        color: 'var(--teal)',
-                        textTransform: 'uppercase'
-                      }}
-                    >
-                      Key Strengths
-                    </span>
-                    <ul
-                      style={{
-                        margin: '6px 0 0 16px',
-                        padding: 0,
-                        fontSize: '12px',
-                        color: '#c9cede'
-                      }}
-                    >
-                      {finalDecision.strengths.map((str) => (
-                        <li key={str}>{str}</li>
-                      ))}
-                    </ul>
+                {/* Explicit Reasoning Breakdown */}
+                <div style={{ marginTop: '20px', display: 'grid', gap: '12px' }}>
+                  <div style={{ borderLeft: '2px solid var(--teal)', paddingLeft: '12px' }}>
+                    <strong style={{ font: '11px var(--font-mono)', color: 'var(--teal)', display: 'block' }}>
+                      WHY ADVANCE?
+                    </strong>
+                    <span style={{ fontSize: '12px', color: '#c9cede' }}>{finalDecision.why_advance}</span>
                   </div>
 
-                  <div>
-                    <span
-                      style={{
-                        font: '10px var(--font-mono)',
-                        color: 'var(--rose)',
-                        textTransform: 'uppercase'
-                      }}
-                    >
-                      Primary Concern / Gap
-                    </span>
-                    <ul
-                      style={{
-                        margin: '6px 0 0 16px',
-                        padding: 0,
-                        fontSize: '12px',
-                        color: '#c9cede'
-                      }}
-                    >
-                      {finalDecision.concerns.map((con) => (
-                        <li key={con}>{con}</li>
-                      ))}
-                    </ul>
+                  <div style={{ borderLeft: '2px solid var(--violet)', paddingLeft: '12px' }}>
+                    <strong style={{ font: '11px var(--font-mono)', color: 'var(--violet)', display: 'block' }}>
+                      WHY NOT REJECT?
+                    </strong>
+                    <span style={{ fontSize: '12px', color: '#c9cede' }}>{finalDecision.why_not_reject}</span>
+                  </div>
+
+                  <div style={{ borderLeft: '2px solid var(--gold)', paddingLeft: '12px' }}>
+                    <strong style={{ font: '11px var(--font-mono)', color: 'var(--gold)', display: 'block' }}>
+                      WHAT DEBATE CHANGED?
+                    </strong>
+                    <span style={{ fontSize: '12px', color: '#c9cede' }}>{finalDecision.what_debate_changed}</span>
+                  </div>
+
+                  <div style={{ borderLeft: '2px solid var(--rose)', paddingLeft: '12px' }}>
+                    <strong style={{ font: '11px var(--font-mono)', color: 'var(--rose)', display: 'block' }}>
+                      WHAT REMAINS UNCERTAIN?
+                    </strong>
+                    <span style={{ fontSize: '12px', color: '#c9cede' }}>{finalDecision.what_remains_uncertain}</span>
                   </div>
                 </div>
 
@@ -816,13 +909,21 @@ export default function VetraDemo() {
 
               <div className="report-card positions">
                 <div className="card-label">
-                  <UsersRound size={14} /> final agent positions
+                  <UsersRound size={14} /> agent positions (initial vs revised)
                 </div>
                 {finalDecision.agentPositions.map((a) => (
                   <div className="position" key={a.name}>
                     <span className={`mini-dot ${a.color}`} />
                     <span>{a.name}</span>
-                    <strong>{a.score}%</strong>
+                    <div>
+                      {a.initialScore !== a.revisedScore ? (
+                        <span style={{ color: 'var(--muted)', font: '11px var(--font-mono)' }}>
+                          {a.initialScore}% → <strong style={{ color: 'var(--teal)' }}>{a.revisedScore}%</strong>
+                        </span>
+                      ) : (
+                        <strong>{a.revisedScore}%</strong>
+                      )}
+                    </div>
                   </div>
                 ))}
 
@@ -873,9 +974,9 @@ export default function VetraDemo() {
             {screen === 0
               ? 'Parsing candidate…'
               : screen === 1
-              ? 'Building candidate profile…'
+              ? 'Extracting candidate evidence context…'
               : screen === 2
-              ? 'Dispatching independent agents…'
+              ? 'Dispatching independent agents in isolation…'
               : screen === 3
               ? 'Initiating debate protocol…'
               : 'Synthesizing final decision…'}

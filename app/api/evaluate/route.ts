@@ -1,13 +1,40 @@
 import { NextResponse } from 'next/server'
-import { MOCK_CANDIDATE, INITIAL_AGENTS, DEBATE_EVENTS, MOCK_FINAL_DECISION } from '@/lib/pipeline'
+import {
+  buildCandidateProfile,
+  runTechnicalAgent,
+  runExperienceAgent,
+  runGrowthAgent,
+  runRiskAgent,
+  runDebate,
+  runFinalReasoning
+} from '@/lib/pipeline'
 
 export async function POST() {
   const evaluationId = `eval-${Date.now()}`
+  
+  // Explicit pipeline execution steps
+  const profile = buildCandidateProfile()
+  
+  // Independent agent executions (receiving profile ONLY)
+  const techAgent = runTechnicalAgent(profile)
+  const expAgent = runExperienceAgent(profile)
+  const growthAgent = runGrowthAgent(profile)
+  const riskAgent = runRiskAgent(profile)
+  const initialAgents = [techAgent, expAgent, growthAgent, riskAgent]
+  
+  // Debate execution
+  const debateEvents = runDebate(profile, initialAgents)
+  
+  // Final reasoning execution (non-averaging synthesis)
+  const finalDecision = runFinalReasoning(profile, initialAgents, debateEvents)
+
   return NextResponse.json({
     evaluation_id: evaluationId,
     status: 'initialized',
-    candidate: MOCK_CANDIDATE.candidate,
-    role: MOCK_CANDIDATE.role,
+    profile,
+    agents: initialAgents,
+    debate: debateEvents,
+    decision: finalDecision,
     created_at: new Date().toISOString()
   })
 }

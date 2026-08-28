@@ -1,17 +1,36 @@
 import { NextResponse } from 'next/server'
-import { MOCK_CANDIDATE, INITIAL_AGENTS, DEBATE_EVENTS, MOCK_FINAL_DECISION } from '@/lib/pipeline'
+import {
+  buildCandidateProfile,
+  runTechnicalAgent,
+  runExperienceAgent,
+  runGrowthAgent,
+  runRiskAgent,
+  runDebate,
+  runFinalReasoning
+} from '@/lib/pipeline'
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
+
+  const profile = buildCandidateProfile()
+  const initialAgents = [
+    runTechnicalAgent(profile),
+    runExperienceAgent(profile),
+    runGrowthAgent(profile),
+    runRiskAgent(profile)
+  ]
+  const debateEvents = runDebate(profile, initialAgents)
+  const finalDecision = runFinalReasoning(profile, initialAgents, debateEvents)
+
   return NextResponse.json({
     evaluation_id: id,
     status: 'COMPLETE',
-    candidate: MOCK_CANDIDATE,
-    agents: INITIAL_AGENTS,
-    debate: DEBATE_EVENTS,
-    decision: MOCK_FINAL_DECISION
+    profile,
+    agents: initialAgents,
+    debate: debateEvents,
+    decision: finalDecision
   })
 }
