@@ -23,8 +23,15 @@ import {
   Zap,
   Volume2,
   VolumeX,
-  FileCode,
-  Layers
+  Layers,
+  HelpCircle,
+  TrendingDown,
+  TrendingUp,
+  Minus,
+  Activity,
+  Compass,
+  FileSearch,
+  ListOrdered
 } from 'lucide-react'
 import * as THREE from 'three'
 import {
@@ -35,7 +42,6 @@ import {
   runRiskAgent,
   runDebate,
   runFinalReasoning,
-  RAW_EVIDENCE,
   AgentOutput,
   DebateEvent,
   FinalDecision,
@@ -111,7 +117,7 @@ function CoreScene({ stage = 'INTAKE' }: { stage?: string }) {
 }
 
 function Progress({ step }: { step: number }) {
-  const labels = ['Start', 'Candidate', 'Analysis', 'Debate', 'Report']
+  const labels = ['01 INTAKE', '02 PROFILE', '03 INDEPENDENT', '04 DEBATE', '05 DECISION']
   return (
     <div className="progress">
       {labels.map((label, i) => (
@@ -151,8 +157,16 @@ export default function VetraDemo() {
   const [evaluationId, setEvaluationId] = useState<string | null>(null)
   const [pipelineStage, setPipelineStage] = useState<PipelineStage>('INTAKE')
   const [logs, setLogs] = useState<string[]>([])
+  const [traceLogs, setTraceLogs] = useState<{ time: string; stage: string; message: string }[]>([])
   const [progressPct, setProgressPct] = useState(0)
   const [isFast, setIsFast] = useState(false)
+
+  // Modals & Drawers
+  const [showTraceModal, setShowTraceModal] = useState(false)
+  const [showHowDecidedModal, setShowHowDecidedModal] = useState(false)
+  const [showChallengeModal, setShowChallengeModal] = useState(false)
+  const [expandedWhyAgentId, setExpandedWhyAgentId] = useState<string | null>(null)
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null)
 
   // Candidate Profile State
   const [profile, setProfile] = useState<CandidateProfile>(buildCandidateProfile())
@@ -168,11 +182,11 @@ export default function VetraDemo() {
   
   // Debate States
   const [displayedDebateEvents, setDisplayedDebateEvents] = useState<DebateEvent[]>([])
+  const [activeSpeakerId, setActiveSpeakerId] = useState<string | null>(null)
   const [isPlayingAudio, setIsPlayingAudio] = useState(false)
   const [finalDecision, setFinalDecision] = useState<FinalDecision>(
     runFinalReasoning(profile, agentOutputs, runDebate(profile, agentOutputs))
   )
-  const [expandedEvidence, setExpandedEvidence] = useState<string | null>(null)
 
   const eventSourceRef = useRef<EventSource | null>(null)
 
@@ -214,6 +228,7 @@ export default function VetraDemo() {
       )
       setDisplayedDebateEvents([])
       setLogs(['Pipeline initialized. Ready for candidate intake.'])
+      setTraceLogs([{ time: new Date().toLocaleTimeString(), stage: 'INTAKE', message: 'Candidate intake packet received for Maya Chen.' }])
       
       transition(targetScreen)
     } catch (err) {
@@ -238,8 +253,14 @@ export default function VetraDemo() {
         setPipelineStage(payload.stage)
         setProgressPct(payload.progress)
         
+        const timestamp = new Date().toLocaleTimeString()
+
         if (payload.message) {
           setLogs((prev) => [...prev.slice(-4), payload.message])
+          setTraceLogs((prev) => [
+            ...prev,
+            { time: timestamp, stage: payload.stage.replace(/_/g, ' '), message: payload.message }
+          ])
         }
 
         if (payload.agent) {
@@ -319,13 +340,14 @@ export default function VetraDemo() {
     startPipelineStream(evaluationId)
   }
 
-  // Voice Debate Audio Playback (SpeechSynthesis)
+  // Voice Debate Audio Playback with Active Speaker Highlighting
   const toggleDebateAudio = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
 
     if (isPlayingAudio) {
       window.speechSynthesis.cancel()
       setIsPlayingAudio(false)
+      setActiveSpeakerId(null)
       return
     }
 
@@ -335,6 +357,10 @@ export default function VetraDemo() {
     eventsToSpeak.forEach((event, index) => {
       const utterance = new SpeechSynthesisUtterance(`${event.speaker} says: ${event.message}`)
       
+      utterance.onstart = () => {
+        setActiveSpeakerId(event.id)
+      }
+
       // Assign distinct voice pitches per persona
       if (event.color === 'teal') { utterance.pitch = 0.9; utterance.rate = 1.05 }
       else if (event.color === 'rose') { utterance.pitch = 1.2; utterance.rate = 1.1 }
@@ -342,7 +368,10 @@ export default function VetraDemo() {
       else { utterance.pitch = 1.1; utterance.rate = 1.0 }
 
       if (index === eventsToSpeak.length - 1) {
-        utterance.onend = () => setIsPlayingAudio(false)
+        utterance.onend = () => {
+          setIsPlayingAudio(false)
+          setActiveSpeakerId(null)
+        }
       }
 
       window.speechSynthesis.speak(utterance)
@@ -358,11 +387,13 @@ export default function VetraDemo() {
       window.speechSynthesis.cancel()
     }
     setIsPlayingAudio(false)
+    setActiveSpeakerId(null)
     await fetch('/api/evaluate/reset', { method: 'POST' }).catch(() => {})
     setEvaluationId(null)
     setUploaded(false)
     setPipelineStage('INTAKE')
     setLogs([])
+    setTraceLogs([])
     setProgressPct(0)
     setAgentOutputs([
       runTechnicalAgent(profile),
@@ -384,11 +415,30 @@ export default function VetraDemo() {
           <span>VETRA</span>
           <small>candidate intelligence</small>
         </div>
+
         <div className="header-meta">
           <span className="status-live">
             <span className="pulse-dot" /> system online
           </span>
-          <span className="workspace">Workspace / Product hiring</span>
+          
+          <button
+            onClick={() => setShowTraceModal(true)}
+            style={{
+              background: 'transparent',
+              border: '1px solid var(--line)',
+              color: 'var(--teal)',
+              padding: '2px 8px',
+              borderRadius: '4px',
+              fontSize: '10px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px'
+            }}
+          >
+            <Activity size={11} /> View Evaluation Trace ({traceLogs.length})
+          </button>
+
           <button
             className="demo-toggle"
             onClick={() => setIsFast(!isFast)}
@@ -494,7 +544,7 @@ export default function VetraDemo() {
 
               <div className="role-card">
                 <div className="card-label">
-                  <FileText size={14} /> role brief
+                  <FileText size={14} /> role brief & target requirements
                 </div>
                 <h3>{profile.role}</h3>
                 <p>
@@ -502,11 +552,38 @@ export default function VetraDemo() {
                   foundational systems and the team around them.
                 </p>
 
-                {/* Candidate Profile Evidence Context */}
+                {/* Feature 4: Role-Aware Requirements */}
                 <div style={{ marginTop: '16px', borderTop: '1px dashed var(--line)', paddingTop: '12px' }}>
                   <span style={{ font: '10px var(--font-mono)', color: 'var(--teal)', textTransform: 'uppercase' }}>
+                    <Compass size={11} style={{ display: 'inline', marginRight: '4px' }} />
+                    Role Requirements Matrix
+                  </span>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' }}>
+                    {profile.role_requirements.map((req) => (
+                      <div
+                        key={req.name}
+                        style={{
+                          padding: '6px 8px',
+                          border: '1px solid var(--line)',
+                          background: '#090b16',
+                          fontSize: '11px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <span style={{ color: '#c9cede' }}>{req.name}</span>
+                        <strong style={{ color: 'var(--teal)', font: '10px var(--font-mono)' }}>{req.priority}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Candidate Profile Evidence Context */}
+                <div style={{ marginTop: '16px', borderTop: '1px dashed var(--line)', paddingTop: '12px' }}>
+                  <span style={{ font: '10px var(--font-mono)', color: 'var(--gold)', textTransform: 'uppercase' }}>
                     <Layers size={11} style={{ display: 'inline', marginRight: '4px' }} />
-                    Extracted Neutral Evidence Context ({profile.evidence.length} items linked)
+                    Extracted Neutral Evidence ({profile.evidence.length} items)
                   </span>
                   <div className="tag-row" style={{ marginTop: '8px' }}>
                     {profile.skills.map((s) => (
@@ -523,7 +600,7 @@ export default function VetraDemo() {
               </div>
             </div>
 
-            {/* Live Pipeline Extraction Log */}
+            {/* Live Pipeline Log */}
             {logs.length > 0 && (
               <div className="notice" style={{ marginTop: '20px' }}>
                 <BrainCircuit size={15} />
@@ -630,53 +707,106 @@ export default function VetraDemo() {
                       />
                     </div>
 
+                    {/* Feature 6: Evidence Strength Indicator */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+                      <span style={{ font: '9px var(--font-mono)', color: 'var(--muted)' }}>EVIDENCE STRENGTH</span>
+                      <span
+                        style={{
+                          font: '9px var(--font-mono)',
+                          padding: '1px 6px',
+                          border: '1px solid var(--line)',
+                          color: agent.evidenceStrength === 'HIGH' ? 'var(--teal)' : 'var(--gold)'
+                        }}
+                      >
+                        {agent.evidenceStrength}
+                      </span>
+                    </div>
+
                     <p className="quote">“{agent.quote}”</p>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span className="confidence">{agent.confidence} confidence</span>
+                    {/* Feature 1: "Why did this agent say that?" Drawer button */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px' }}>
                       <button
                         onClick={() =>
-                          setExpandedEvidence(expandedEvidence === agent.id ? null : agent.id)
+                          setExpandedWhyAgentId(expandedWhyAgentId === agent.id ? null : agent.id)
                         }
                         style={{
                           background: 'none',
-                          border: 'none',
+                          border: '1px solid var(--line)',
                           color: 'var(--teal)',
+                          padding: '3px 8px',
+                          fontSize: '10px',
                           font: '10px var(--font-mono)',
                           cursor: 'pointer',
-                          textDecoration: 'underline'
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px'
                         }}
                       >
-                        {agent.evidence.length} evidence citations
+                        <HelpCircle size={11} /> Why did this agent say that?
                       </button>
                     </div>
 
-                    {/* Grounding Evidence Inspector */}
-                    {expandedEvidence === agent.id && (
+                    {/* "Why?" Interactive Breakdown */}
+                    {expandedWhyAgentId === agent.id && (
                       <div
                         style={{
                           marginTop: '12px',
                           padding: '10px',
                           background: '#090b16',
-                          border: '1px solid var(--line)',
+                          border: '1px solid var(--teal)',
                           fontSize: '11px',
-                          color: '#c9cede'
+                          color: '#c9cede',
+                          lineHeight: '1.5'
                         }}
                       >
-                        <strong style={{ color: 'var(--teal)', display: 'block', marginBottom: '4px' }}>
-                          Grounded Evidence Citations:
+                        <strong style={{ color: 'var(--teal)', display: 'block', fontSize: '10px', textTransform: 'uppercase' }}>
+                          Evidence Reasoning Breakdown:
                         </strong>
-                        {agent.evidence.map((ev) => (
-                          <div key={ev.evidence_id} style={{ marginTop: '6px', borderBottom: '1px dashed #252b42', paddingBottom: '4px' }}>
-                            <span style={{ color: 'var(--gold)', font: '10px var(--font-mono)' }}>
-                              [{ev.evidence_id}]
-                            </span>{' '}
-                            &quot;{ev.quote}&quot;
-                            <div style={{ color: 'var(--muted)', fontSize: '10px', marginTop: '2px' }}>
-                              Reason: {ev.reason}
-                            </div>
+                        <div style={{ marginTop: '6px' }}>
+                          <span style={{ color: 'var(--muted)', fontSize: '10px' }}>TARGET CLAIM:</span>
+                          <div style={{ color: '#fff', fontStyle: 'italic', marginTop: '2px' }}>&quot;{agent.whyBreakdown.claim}&quot;</div>
+                        </div>
+
+                        <div style={{ marginTop: '6px', borderTop: '1px dashed #252b42', paddingTop: '6px' }}>
+                          <span style={{ color: 'var(--gold)', fontSize: '10px' }}>SOURCE EVIDENCE ({agent.whyBreakdown.sourceLocation}):</span>
+                          <div style={{ fontSize: '10px', color: '#c9cede' }}>&quot;{agent.whyBreakdown.sourceQuote}&quot;</div>
+                        </div>
+
+                        {agent.whyBreakdown.crossCheckQuote && (
+                          <div style={{ marginTop: '6px', borderTop: '1px dashed #252b42', paddingTop: '6px' }}>
+                            <span style={{ color: 'var(--rose)', fontSize: '10px' }}>CROSS-CHECK ({agent.whyBreakdown.crossCheckLocation}):</span>
+                            <div style={{ fontSize: '10px', color: '#c9cede' }}>&quot;{agent.whyBreakdown.crossCheckQuote}&quot;</div>
                           </div>
-                        ))}
+                        )}
+
+                        <div style={{ marginTop: '8px', padding: '6px', background: 'rgba(61, 229, 209, 0.1)', border: '1px solid var(--teal)', fontSize: '10px' }}>
+                          <strong>VERIFICATION STATUS:</strong> {agent.whyBreakdown.assessmentVerified ? 'VERIFIED' : 'NOT FULLY VERIFIED'}
+                          <p style={{ margin: '2px 0 0', color: 'var(--muted)' }}>{agent.whyBreakdown.explanation}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Feature 5: Risk Agent Classification breakdown */}
+                    {agent.id === 'risk' && agent.riskClassification && (
+                      <div
+                        style={{
+                          marginTop: '12px',
+                          padding: '8px',
+                          border: '1px solid var(--rose)',
+                          background: 'rgba(237, 120, 149, 0.05)',
+                          fontSize: '10px'
+                        }}
+                      >
+                        <strong style={{ color: 'var(--rose)', display: 'block', marginBottom: '4px' }}>
+                          RISK AGENT FINDINGS CLASSIFICATION:
+                        </strong>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', color: 'var(--muted)' }}>
+                          <div>Material Risks: <strong style={{ color: '#fff' }}>{agent.riskClassification.materialRisks}</strong></div>
+                          <div>Evidence Gaps: <strong style={{ color: 'var(--rose)' }}>{agent.riskClassification.evidenceGaps}</strong></div>
+                          <div>Contradictions: <strong style={{ color: '#fff' }}>{agent.riskClassification.contradictions}</strong></div>
+                          <div>Unsupported Claims: <strong style={{ color: 'var(--rose)' }}>{agent.riskClassification.unsupportedClaims}</strong></div>
+                        </div>
                       </div>
                     )}
                   </article>
@@ -746,46 +876,72 @@ export default function VetraDemo() {
               <div className="debate-thread">
                 <div className="thread-line" />
                 {(displayedDebateEvents.length > 0 ? displayedDebateEvents : runDebate(profile, agentOutputs)).map(
-                  (msg) => (
-                    <div className="message" key={msg.id}>
-                      <span className={`message-avatar ${msg.color}`}>
-                        {msg.speaker.charAt(0)}
-                      </span>
-                      <div>
-                        <div className="message-meta">
-                          <strong>{msg.speaker}</strong>
-                          <span style={{ color: 'var(--teal)', textTransform: 'uppercase' }}>
-                            [{msg.event_type}]
-                          </span>
-                          <span>{msg.timestamp}</span>
-                        </div>
-                        <p>{msg.message}</p>
-                        
-                        {msg.confidence_change && (
-                          <span className="revision">
-                            <RotateCcw size={12} /> CONFIDENCE REVISED · {msg.confidence_change.from}% →{' '}
-                            {msg.confidence_change.to}%
-                          </span>
-                        )}
+                  (msg) => {
+                    const isSpeaking = activeSpeakerId === msg.id
+                    return (
+                      <div
+                        className="message"
+                        key={msg.id}
+                        style={{
+                          borderLeft: isSpeaking ? '2px solid var(--teal)' : 'none',
+                          paddingLeft: isSpeaking ? '12px' : undefined,
+                          transition: 'all 0.3s ease'
+                        }}
+                      >
+                        <span className={`message-avatar ${msg.color}`}>
+                          {msg.speaker.charAt(0)}
+                        </span>
+                        <div>
+                          <div className="message-meta">
+                            <strong>{msg.speaker}</strong>
+                            
+                            {/* Feature 11: Semantic Event Type Badges */}
+                            <span
+                              style={{
+                                color:
+                                  msg.event_type === 'CHALLENGE'
+                                    ? 'var(--rose)'
+                                    : msg.event_type === 'REVISION'
+                                    ? 'var(--teal)'
+                                    : 'var(--gold)',
+                                font: '10px var(--font-mono)',
+                                border: '1px solid currentColor',
+                                padding: '1px 5px',
+                                textTransform: 'uppercase'
+                              }}
+                            >
+                              {msg.event_type}
+                            </span>
+                            <span>{msg.timestamp}</span>
+                          </div>
+                          <p>{msg.message}</p>
+                          
+                          {msg.confidence_change && (
+                            <span className="revision">
+                              <RotateCcw size={12} /> CONFIDENCE REVISED · {msg.confidence_change.from}% →{' '}
+                              {msg.confidence_change.to}%
+                            </span>
+                          )}
 
-                        {msg.claimRef && (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              marginTop: '6px',
-                              color: 'var(--rose)',
-                              font: '10px var(--font-mono)'
-                            }}
-                          >
-                            <AlertTriangle size={11} />
-                            Challenged Evidence Ref [{msg.evidence_ids.join(', ')}]
-                          </span>
-                        )}
+                          {msg.claimRef && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                marginTop: '6px',
+                                color: 'var(--rose)',
+                                font: '10px var(--font-mono)'
+                              }}
+                            >
+                              <AlertTriangle size={11} />
+                              Challenged Evidence Ref [{msg.evidence_ids.join(', ')}]
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )
+                    )
+                  }
                 )}
               </div>
 
@@ -794,17 +950,41 @@ export default function VetraDemo() {
                   <UsersRound size={14} /> debate protocol
                 </div>
                 <h3>Evidence over consensus.</h3>
-                <p>
-                  Every claim points to candidate evidence. Agents can change their minds, but
-                  never hide why.
-                </p>
-                <div className="debate-rule">
-                  <span>3</span>
-                  <small>claims surfaced</small>
-                </div>
-                <div className="debate-rule">
-                  <span>1</span>
-                  <small>confidence revised (82% → 74%)</small>
+                
+                {/* Feature 3: Before vs After Debate Comparison */}
+                <div style={{ marginTop: '16px', borderTop: '1px solid var(--line)', paddingTop: '14px' }}>
+                  <strong style={{ font: '11px var(--font-mono)', color: 'var(--teal)', display: 'block' }}>
+                    IMPACT OF DEBATE (BEFORE vs AFTER)
+                  </strong>
+                  <div style={{ marginTop: '10px', fontSize: '11px' }}>
+                    {finalDecision.beforeAfterComparison.map((row) => (
+                      <div
+                        key={row.agent}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '4px 0',
+                          borderBottom: '1px dashed #252b42',
+                          color: '#c9cede'
+                        }}
+                      >
+                        <span>{row.agent}</span>
+                        <div style={{ font: '11px var(--font-mono)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ color: 'var(--muted)' }}>{row.beforeScore}%</span>
+                          <span>→</span>
+                          <strong style={{ color: row.change === 'down' ? 'var(--rose)' : row.change === 'up' ? 'var(--teal)' : 'var(--foreground)' }}>
+                            {row.afterScore}%
+                          </strong>
+                          {row.change === 'down' && <TrendingDown size={11} style={{ color: 'var(--rose)' }} />}
+                          {row.change === 'up' && <TrendingUp size={11} style={{ color: 'var(--teal)' }} />}
+                          {row.change === 'same' && <Minus size={11} style={{ color: 'var(--muted)' }} />}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: '8px', fontSize: '10px', color: 'var(--teal)', font: '10px var(--font-mono)' }}>
+                    ✓ Debate changed 3 of 4 perspectives.
+                  </div>
                 </div>
 
                 <div
@@ -818,7 +998,7 @@ export default function VetraDemo() {
                   <span
                     style={{
                       font: '10px var(--font-mono)',
-                      color: 'var(--teal)',
+                      color: 'var(--gold)',
                       textTransform: 'uppercase'
                     }}
                   >
@@ -856,10 +1036,29 @@ export default function VetraDemo() {
                 </h2>
                 <p>VETRA recommends advancing Maya Chen to a structured technical interview.</p>
               </div>
+
               <div className="recommendation">
                 <span>recommendation</span>
                 <strong>{finalDecision.recommendation}</strong>
-                <small>confidence {finalDecision.confidence}% · non-averaged synthesis</small>
+                <small style={{ display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'flex-end', marginTop: '4px' }}>
+                  {/* Feature 15: Explicit "Not An Average" Indicator */}
+                  <ShieldCheck size={12} style={{ color: 'var(--teal)' }} />
+                  Reasoning-Based · Not an Average
+                </small>
+                <button
+                  onClick={() => setShowHowDecidedModal(true)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--teal)',
+                    font: '10px var(--font-mono)',
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    marginTop: '4px'
+                  }}
+                >
+                  How was this decided?
+                </button>
               </div>
             </div>
 
@@ -870,7 +1069,7 @@ export default function VetraDemo() {
                 </div>
                 <p>{finalDecision.reasoning}</p>
 
-                {/* Explicit Reasoning Breakdown */}
+                {/* Feature 14: Final Decision Causal Chain */}
                 <div style={{ marginTop: '20px', display: 'grid', gap: '12px' }}>
                   <div style={{ borderLeft: '2px solid var(--teal)', paddingLeft: '12px' }}>
                     <strong style={{ font: '11px var(--font-mono)', color: 'var(--teal)', display: 'block' }}>
@@ -901,13 +1100,84 @@ export default function VetraDemo() {
                   </div>
                 </div>
 
+                {/* Feature 9: Evidence Weighting Visualization */}
+                <div style={{ marginTop: '24px', borderTop: '1px solid var(--line)', paddingTop: '16px' }}>
+                  <span style={{ font: '10px var(--font-mono)', color: 'var(--teal)', textTransform: 'uppercase' }}>
+                    Evidence Weighting Indicators (Non-Mathematical)
+                  </span>
+                  <div style={{ display: 'grid', gap: '8px', marginTop: '10px', fontSize: '11px', color: '#c9cede' }}>
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                        <span>Supporting Evidence Quality</span>
+                        <span style={{ font: '10px var(--font-mono)' }}>85%</span>
+                      </div>
+                      <div className="meter"><i style={{ width: '85%', background: 'var(--teal)' }} /></div>
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                        <span>Role Relevance</span>
+                        <span style={{ font: '10px var(--font-mono)' }}>80%</span>
+                      </div>
+                      <div className="meter"><i style={{ width: '80%', background: 'var(--gold)' }} /></div>
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                        <span>Risk Severity</span>
+                        <span style={{ font: '10px var(--font-mono)' }}>40%</span>
+                      </div>
+                      <div className="meter"><i style={{ width: '40%', background: 'var(--rose)' }} /></div>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="next-question">
                   <span>next best question</span>
                   <strong>“{finalDecision.next_best_question}”</strong>
                 </div>
+
+                {/* Feature 10: "Challenge This Decision" Interaction */}
+                <div style={{ marginTop: '20px' }}>
+                  <button
+                    onClick={() => setShowChallengeModal(true)}
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid var(--rose)',
+                      color: 'var(--rose)',
+                      padding: '8px 14px',
+                      borderRadius: '4px',
+                      font: '11px var(--font-mono)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <AlertTriangle size={13} /> Challenge This Decision / What Would Change It?
+                  </button>
+                </div>
               </div>
 
               <div className="report-card positions">
+                {/* Feature 2: Evidence Lineage Trail */}
+                <div style={{ borderBottom: '1px solid var(--line)', paddingBottom: '16px', marginBottom: '20px' }}>
+                  <div className="card-label">
+                    <ListOrdered size={14} /> evidence lineage trail
+                  </div>
+                  <div style={{ marginTop: '10px', fontSize: '11px', color: '#c9cede', lineHeight: '1.6' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--gold)' }}>
+                      <strong>Evidence #07:</strong> &quot;Shadow testing phase&quot; [14:32]
+                    </div>
+                    <div style={{ borderLeft: '1px dashed var(--line)', marginLeft: '10px', paddingLeft: '12px', marginTop: '4px' }}>
+                      <div>↓ Tech Agent initial assessment (82%)</div>
+                      <div>↓ Risk Agent challenges live migration claim</div>
+                      <div>↓ Tech Agent revises confidence (82% → 74%)</div>
+                      <div>↓ Final reasoning treats gap as testable interview probe</div>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="card-label">
                   <UsersRound size={14} /> agent positions (initial vs revised)
                 </div>
@@ -927,26 +1197,26 @@ export default function VetraDemo() {
                   </div>
                 ))}
 
+                {/* Feature 7: Structured Unresolved Disagreement Alert Card */}
                 <div
                   style={{
                     marginTop: '24px',
-                    padding: '12px',
-                    border: '1px solid var(--line)',
-                    background: '#090b16'
+                    padding: '14px',
+                    border: '1px solid var(--rose)',
+                    background: 'rgba(237, 120, 149, 0.05)'
                   }}
                 >
-                  <span
-                    style={{
-                      font: '10px var(--font-mono)',
-                      color: 'var(--gold)',
-                      textTransform: 'uppercase'
-                    }}
-                  >
-                    Unresolved Disagreement
-                  </span>
-                  <p style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '4px' }}>
-                    {finalDecision.unresolved_disagreement}
-                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--rose)', font: '10px var(--font-mono)', textTransform: 'uppercase' }}>
+                    <AlertTriangle size={13} />
+                    Unresolved Disagreement: {finalDecision.unresolved_disagreement.title}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#c9cede', marginTop: '8px' }}>
+                    <div><strong>RISK VIEW:</strong> {finalDecision.unresolved_disagreement.riskView}</div>
+                    <div style={{ marginTop: '4px' }}><strong>TECHNICAL VIEW:</strong> {finalDecision.unresolved_disagreement.technicalView}</div>
+                    <div style={{ marginTop: '6px', color: 'var(--gold)', font: '10px var(--font-mono)' }}>
+                      STATUS: {finalDecision.unresolved_disagreement.status}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -962,6 +1232,125 @@ export default function VetraDemo() {
           </section>
         )}
       </div>
+
+      {/* Feature 16: View Evaluation Trace Modal */}
+      {showTraceModal && (
+        <div className="transition-overlay" style={{ background: 'rgba(9,11,22,0.95)' }}>
+          <div
+            style={{
+              width: '90%',
+              maxWidth: '720px',
+              maxHeight: '80vh',
+              background: '#0e1221',
+              border: '1px solid var(--teal)',
+              padding: '24px',
+              overflowY: 'auto'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, color: 'var(--teal)', font: '14px var(--font-mono)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Activity size={16} /> Evaluation Trace / Pipeline Activity Log
+              </h3>
+              <button onClick={() => setShowTraceModal(false)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: '8px', fontSize: '11px' }}>
+              {traceLogs.map((log, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '70px 140px 1fr',
+                    gap: '10px',
+                    padding: '8px',
+                    borderBottom: '1px solid var(--line)',
+                    color: '#c9cede'
+                  }}
+                >
+                  <span style={{ color: 'var(--muted)', font: '10px var(--font-mono)' }}>{log.time}</span>
+                  <strong style={{ color: 'var(--teal)', font: '10px var(--font-mono)' }}>{log.stage}</strong>
+                  <span>{log.message}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* "How Was This Decided?" Modal */}
+      {showHowDecidedModal && (
+        <div className="transition-overlay" style={{ background: 'rgba(9,11,22,0.95)' }}>
+          <div
+            style={{
+              width: '90%',
+              maxWidth: '600px',
+              background: '#0e1221',
+              border: '1px solid var(--teal)',
+              padding: '24px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, color: 'var(--teal)', font: '14px var(--font-mono)' }}>
+                How Was This Decision Formed? (Non-Averaged Synthesis)
+              </h3>
+              <button onClick={() => setShowHowDecidedModal(false)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: '10px', fontSize: '12px', color: '#c9cede' }}>
+              {finalDecision.howItWasDecidedSteps.map((step, idx) => (
+                <div key={idx} style={{ padding: '8px', border: '1px solid var(--line)', background: '#090b16' }}>
+                  {step}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* "Challenge Decision" Modal */}
+      {showChallengeModal && (
+        <div className="transition-overlay" style={{ background: 'rgba(9,11,22,0.95)' }}>
+          <div
+            style={{
+              width: '90%',
+              maxWidth: '600px',
+              background: '#0e1221',
+              border: '1px solid var(--rose)',
+              padding: '24px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, color: 'var(--rose)', font: '14px var(--font-mono)' }}>
+                Challenge Decision: What Would Change This Outcome?
+              </h3>
+              <button onClick={() => setShowChallengeModal(false)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: '12px', fontSize: '12px', color: '#c9cede' }}>
+              <div style={{ borderLeft: '2px solid var(--rose)', paddingLeft: '12px' }}>
+                <strong style={{ font: '11px var(--font-mono)', color: 'var(--rose)', display: 'block' }}>PRIMARY UNCERTAINTY</strong>
+                <p style={{ margin: '4px 0 0' }}>{finalDecision.challengeContext.primaryUncertainty}</p>
+              </div>
+
+              <div style={{ borderLeft: '2px solid var(--teal)', paddingLeft: '12px' }}>
+                <strong style={{ font: '11px var(--font-mono)', color: 'var(--teal)', display: 'block' }}>PROBE IN INTERVIEW</strong>
+                <p style={{ margin: '4px 0 0', fontWeight: 'bold' }}>“{finalDecision.challengeContext.nextBestQuestion}”</p>
+              </div>
+
+              <div style={{ borderLeft: '2px solid var(--gold)', paddingLeft: '12px' }}>
+                <strong style={{ font: '11px var(--font-mono)', color: 'var(--gold)', display: 'block' }}>EXPECTED SIGNAL TO LOOK FOR</strong>
+                <p style={{ margin: '4px 0 0' }}>{finalDecision.challengeContext.expectedSignal}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {busy && (
         <div className="transition-overlay">

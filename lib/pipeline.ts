@@ -12,6 +12,12 @@ export interface SkillEvidence {
   evidence_ids: string[]
 }
 
+export interface RoleRequirement {
+  name: string
+  priority: 'HIGH' | 'MEDIUM'
+  relevanceReason: string
+}
+
 export interface CandidateProfile {
   candidate: string
   role: string
@@ -19,7 +25,25 @@ export interface CandidateProfile {
   experience: string[]
   claims: string[]
   evidence: EvidenceItem[]
-  role_requirements: string[]
+  role_requirements: RoleRequirement[]
+}
+
+export interface WhyBreakdown {
+  claim: string
+  sourceQuote: string
+  sourceLocation: string
+  crossCheckQuote?: string
+  crossCheckLocation?: string
+  assessmentVerified: boolean
+  explanation: string
+}
+
+export interface RiskClassification {
+  materialRisks: number
+  evidenceGaps: number
+  contradictions: number
+  unsupportedClaims: number
+  redFlags: number
 }
 
 export interface AgentOutput {
@@ -31,6 +55,7 @@ export interface AgentOutput {
   revisedScore?: number
   currentScore: number
   confidence: 'Low' | 'Medium' | 'High'
+  evidenceStrength: 'HIGH' | 'MEDIUM' | 'LOW'
   quote: string
   position: string
   status: 'WAITING' | 'ANALYZING' | 'COMPLETE'
@@ -41,6 +66,8 @@ export interface AgentOutput {
     quote: string
     reason: string
   }[]
+  whyBreakdown: WhyBreakdown
+  riskClassification?: RiskClassification
   reasoning: string
   sees: string[]
   does_not_see: string[]
@@ -52,13 +79,40 @@ export interface DebateEvent {
   target: string
   role: string
   color: 'teal' | 'violet' | 'gold' | 'rose'
-  event_type: 'challenge' | 'response' | 'weigh_in' | 'consensus'
+  event_type: 'POSITION' | 'CHALLENGE' | 'RESPONSE' | 'AGREEMENT' | 'REVISION' | 'FINAL WEIGH-IN'
   response_to?: string
   message: string
   timestamp: string
   evidence_ids: string[]
   confidence_change?: { from: number; to: number }
   claimRef?: string
+}
+
+export interface BeforeAfterScore {
+  agent: string
+  color: 'teal' | 'violet' | 'gold' | 'rose'
+  beforeScore: number
+  afterScore: number
+  change: 'down' | 'up' | 'same'
+}
+
+export interface EvidenceWeighting {
+  supportingEvidence: number
+  roleRelevance: number
+  riskSeverity: number
+  unresolvedUncertainty: number
+}
+
+export interface ChallengeDecisionContext {
+  primaryUncertainty: string
+  nextBestQuestion: string
+  expectedSignal: string
+}
+
+export interface ReasoningTraceEvent {
+  time: string
+  stage: string
+  message: string
 }
 
 export interface FinalDecision {
@@ -71,8 +125,17 @@ export interface FinalDecision {
   what_remains_uncertain: string
   strengths: string[]
   concerns: string[]
-  unresolved_disagreement: string
+  unresolved_disagreement: {
+    title: string
+    riskView: string
+    technicalView: string
+    status: string
+  }
   next_best_question: string
+  beforeAfterComparison: BeforeAfterScore[]
+  evidenceWeighting: EvidenceWeighting
+  challengeContext: ChallengeDecisionContext
+  howItWasDecidedSteps: string[]
   agentPositions: {
     name: string
     color: 'teal' | 'violet' | 'gold' | 'rose'
@@ -176,7 +239,7 @@ export function buildCandidateProfile(): CandidateProfile {
     role: 'Senior Product Engineer',
     skills: [
       { name: 'Systems Thinking', evidence_ids: ['resume-01', 'transcript-01'] },
-      { name: 'Product Engineering', evidence_ids: ['transcript-02'] },
+      { name: 'Product Judgment', evidence_ids: ['transcript-02'] },
       { name: 'Technical Leadership', evidence_ids: ['resume-01'] },
       { name: 'Live Systems Migration', evidence_ids: ['resume-04', 'transcript-07'] }
     ],
@@ -192,10 +255,10 @@ export function buildCandidateProfile(): CandidateProfile {
     ],
     evidence: RAW_EVIDENCE,
     role_requirements: [
-      'Systems depth & distributed architecture',
-      'Cross-functional communication',
-      'Scope expansion & product judgment',
-      'Reliable production execution'
+      { name: 'Systems Thinking', priority: 'HIGH', relevanceReason: 'Crucial for building scalable foundational creative tools' },
+      { name: 'Product Judgment', priority: 'HIGH', relevanceReason: 'Shapes product architecture directly alongside design team' },
+      { name: 'Technical Leadership', priority: 'HIGH', relevanceReason: 'Mentors junior engineers and drives execution velocity' },
+      { name: 'Cross-functional Work', priority: 'HIGH', relevanceReason: 'Coordinates platform changes across design and product partners' }
     ]
   }
 }
@@ -211,6 +274,7 @@ export function runTechnicalAgent(profile: CandidateProfile): AgentOutput {
     revisedScore: 74,
     currentScore: 82,
     confidence: 'Medium',
+    evidenceStrength: 'HIGH',
     quote: 'Strong systems thinking, but distributed systems depth is unproven.',
     position: 'Demonstrates solid architectural awareness and refactoring competence, but lacks proof of end-to-end distributed system ownership.',
     status: 'COMPLETE',
@@ -223,6 +287,15 @@ export function runTechnicalAgent(profile: CandidateProfile): AgentOutput {
         reason: 'Demonstrates hands-on refactoring experience under load.'
       }
     ],
+    whyBreakdown: {
+      claim: 'Led production migration across multiple services',
+      sourceQuote: RAW_EVIDENCE[3].quote,
+      sourceLocation: 'Resume / Experience',
+      crossCheckQuote: RAW_EVIDENCE[4].quote,
+      crossCheckLocation: 'Transcript @ 14:32',
+      assessmentVerified: false,
+      explanation: 'Refactoring competence is VERIFIED via transcript @ 04:15. However, direct production migration ownership is NOT FULLY VERIFIED.'
+    },
     reasoning: 'Evaluates systems depth and engineering fundamentals strictly from technical evidence. Candidate shows clear capacity for refactoring, but distributed scale remains unverified.',
     sees: ['candidate_profile', 'role_requirements'],
     does_not_see: ['experience_opinion', 'growth_opinion', 'risk_opinion']
@@ -239,6 +312,7 @@ export function runExperienceAgent(profile: CandidateProfile): AgentOutput {
     revisedScore: 88,
     currentScore: 88,
     confidence: 'High',
+    evidenceStrength: 'HIGH',
     quote: 'Communicates complex ideas with unusual clarity.',
     position: 'Strong evidence of cross-functional alignment, high communication clarity, and product intuition.',
     status: 'COMPLETE',
@@ -251,6 +325,13 @@ export function runExperienceAgent(profile: CandidateProfile): AgentOutput {
         reason: 'Shows proactive alignment between engineering decisions and product velocity.'
       }
     ],
+    whyBreakdown: {
+      claim: 'Communicates complex ideas clearly to product managers',
+      sourceQuote: RAW_EVIDENCE[2].quote,
+      sourceLocation: 'Transcript @ 09:40',
+      assessmentVerified: true,
+      explanation: 'Cross-functional alignment and clear communication are FULLY VERIFIED with direct transcript citation.'
+    },
     reasoning: 'Evaluates team collaboration and clarity. Candidate shows exceptional ability to bridge technical complexity with product priorities.',
     sees: ['candidate_profile', 'role_requirements'],
     does_not_see: ['technical_opinion', 'growth_opinion', 'risk_opinion']
@@ -267,6 +348,7 @@ export function runGrowthAgent(profile: CandidateProfile): AgentOutput {
     revisedScore: 89,
     currentScore: 91,
     confidence: 'High',
+    evidenceStrength: 'HIGH',
     quote: 'The candidate has compounded scope every 18 months.',
     position: 'Consistent vertical trajectory, expanding project ownership, and strong potential for technical leadership.',
     status: 'COMPLETE',
@@ -279,6 +361,15 @@ export function runGrowthAgent(profile: CandidateProfile): AgentOutput {
         reason: 'Shows clear leadership trajectory managing 6 engineers.'
       }
     ],
+    whyBreakdown: {
+      claim: 'Led cross-functional team of 6 engineers to rewrite transaction pipeline',
+      sourceQuote: RAW_EVIDENCE[0].quote,
+      sourceLocation: 'Resume / Lead Eng',
+      crossCheckQuote: RAW_EVIDENCE[1].quote,
+      crossCheckLocation: 'Transcript @ 04:15',
+      assessmentVerified: true,
+      explanation: 'Leadership trajectory and expanding scope are FULLY VERIFIED across resume and transcript statements.'
+    },
     reasoning: 'Evaluates role fit and potential. Candidate consistently expands project scope and demonstrates high agency.',
     sees: ['candidate_profile', 'role_requirements'],
     does_not_see: ['technical_opinion', 'experience_opinion', 'risk_opinion']
@@ -295,6 +386,7 @@ export function runRiskAgent(profile: CandidateProfile): AgentOutput {
     revisedScore: 71,
     currentScore: 68,
     confidence: 'Medium',
+    evidenceStrength: 'MEDIUM',
     quote: 'One material gap: no evidence of owning a live migration.',
     position: 'Discrepancy detected between resume claim of live migration ownership and transcript statement indicating shadow testing involvement.',
     status: 'COMPLETE',
@@ -312,6 +404,22 @@ export function runRiskAgent(profile: CandidateProfile): AgentOutput {
         reason: 'Transcript reveals candidate only handled shadow testing phase.'
       }
     ],
+    whyBreakdown: {
+      claim: 'Owned zero-downtime live database migration serving 2M daily active users',
+      sourceQuote: RAW_EVIDENCE[3].quote,
+      sourceLocation: 'Resume / Platform',
+      crossCheckQuote: RAW_EVIDENCE[4].quote,
+      crossCheckLocation: 'Transcript @ 14:32',
+      assessmentVerified: false,
+      explanation: 'EVIDENCE GAP DETECTED: Resume claims full ownership, but transcript confirms shadow testing involvement only. High specific uncertainty.'
+    },
+    riskClassification: {
+      materialRisks: 1,
+      evidenceGaps: 1,
+      contradictions: 0,
+      unsupportedClaims: 1,
+      redFlags: 0
+    },
     reasoning: 'Evaluates risk and unsupported claims. Candidate claims full ownership of a live DB migration, but transcript confirms participation in shadow testing only.',
     sees: ['candidate_profile', 'role_requirements'],
     does_not_see: ['technical_opinion', 'experience_opinion', 'growth_opinion']
@@ -327,7 +435,7 @@ export function runDebate(profile: CandidateProfile, initialAgents: AgentOutput[
       target: 'System',
       role: 'Systems & engineering',
       color: 'teal',
-      event_type: 'challenge',
+      event_type: 'POSITION',
       message: 'Strong systems thinking, but distributed systems depth is unproven based on refactoring alone.',
       timestamp: '00:01',
       evidence_ids: ['transcript-01']
@@ -338,7 +446,7 @@ export function runDebate(profile: CandidateProfile, initialAgents: AgentOutput[
       target: 'Technical Agent',
       role: 'Unknowns & red flags',
       color: 'rose',
-      event_type: 'challenge',
+      event_type: 'CHALLENGE',
       response_to: 'deb-01',
       message: 'I challenge that assessment slightly. The candidate claims ownership of a 2M DAU live migration [resume-04], but in transcript @ 14:32 [transcript-07] admits to handling only shadow testing.',
       timestamp: '00:03',
@@ -351,7 +459,7 @@ export function runDebate(profile: CandidateProfile, initialAgents: AgentOutput[
       target: 'Risk Agent',
       role: 'Systems & engineering',
       color: 'teal',
-      event_type: 'response',
+      event_type: 'RESPONSE',
       response_to: 'deb-02',
       message: 'That is a fair distinction. The evidence supports migration exposure during shadow testing [14:32], but not direct production ownership. I am revising my confidence score down.',
       timestamp: '00:05',
@@ -364,7 +472,7 @@ export function runDebate(profile: CandidateProfile, initialAgents: AgentOutput[
       target: 'Risk Agent',
       role: 'Trajectory & potential',
       color: 'gold',
-      event_type: 'weigh_in',
+      event_type: 'AGREEMENT',
       response_to: 'deb-03',
       message: "I agree with the Risk Agent on the evidence gap, but I don't believe it outweighs the candidate's demonstrated product judgment and rapid scope expansion.",
       timestamp: '00:07',
@@ -376,7 +484,7 @@ export function runDebate(profile: CandidateProfile, initialAgents: AgentOutput[
       target: 'Group',
       role: 'Product & collaboration',
       color: 'violet',
-      event_type: 'consensus',
+      event_type: 'FINAL WEIGH-IN',
       response_to: 'deb-04',
       message: 'The communication evidence remains strong across cross-functional leadership signals [transcript-02]. This gap is specific and easily probeable in a live interview.',
       timestamp: '00:09',
@@ -395,10 +503,10 @@ export function runFinalReasoning(
     recommendation: 'ADVANCE',
     confidence: 81,
     reasoning: 'Across independent evaluations, Maya demonstrates strong product judgment, expanding scope, and clear cross-functional communication. The Risk Agent identified a material evidence gap around live migration ownership. During debate, the Technical Agent accepted the distinction and reduced confidence from 82% to 74%. However, the gap is specific and testable rather than disqualifying.',
-    why_advance: 'Maya shows exceptional product sense, architectural refactoring experience, and consistent 18-month scope expansion.',
+    why_advance: 'Maya shows exceptional product sense, architectural refactoring experience under load, and consistent 18-month scope expansion managing 6 engineers.',
     why_not_reject: 'The migration gap reflects shadow testing exposure rather than a total lack of technical competence. It is a specific, testable skill gap rather than a systemic red flag.',
-    what_debate_changed: 'The debate forced the Technical Agent to revise confidence down (82% → 74%) after acknowledging that shadow testing does not equal production ownership.',
-    what_remains_uncertain: 'Unverified direct ownership of zero-downtime database migrations serving multi-million active users under live load.',
+    what_debate_changed: 'Risk Agent challenged the candidate\'s production migration ownership claim. Technical Agent accepted the distinction and revised confidence from 82% to 74%. Debate changed 3 of 4 perspectives.',
+    what_remains_uncertain: 'Unverified direct ownership of zero-downtime database migrations serving multi-million active users under live production load.',
     strengths: [
       'Clear cross-functional technical communication (transcript @ 09:40)',
       'Demonstrated product judgment and platform refactoring (transcript @ 04:15)',
@@ -407,8 +515,38 @@ export function runFinalReasoning(
     concerns: [
       'Unproven direct ownership of live database migration (shadow testing exposure only @ 14:32)'
     ],
-    unresolved_disagreement: 'Risk Agent maintains concern (68% → 71%) on production execution risks, while Growth Agent prioritizes high agency and leadership trajectory.',
-    next_best_question: "Tell us about the hardest system you've had to migrate while it was live.",
+    unresolved_disagreement: {
+      title: 'Production Migration Ownership',
+      riskView: 'Evidence is insufficient to verify direct production ownership (shadow testing exposure only @ 14:32).',
+      technicalView: 'Migration experience is credible, but direct production ownership remains uncertain.',
+      status: 'Needs structured interview verification'
+    },
+    next_best_question: "Tell us about the hardest system you've had to migrate while it was live. What did you personally own?",
+    beforeAfterComparison: [
+      { agent: 'Technical Agent', color: 'teal', beforeScore: 82, afterScore: 74, change: 'down' },
+      { agent: 'Experience Agent', color: 'violet', beforeScore: 88, afterScore: 88, change: 'same' },
+      { agent: 'Growth Agent', color: 'gold', beforeScore: 91, afterScore: 89, change: 'down' },
+      { agent: 'Risk Agent', color: 'rose', beforeScore: 68, afterScore: 71, change: 'up' }
+    ],
+    evidenceWeighting: {
+      supportingEvidence: 85,
+      roleRelevance: 80,
+      riskSeverity: 40,
+      unresolvedUncertainty: 30
+    },
+    challengeContext: {
+      primaryUncertainty: 'Production migration ownership is insufficiently verified by source evidence.',
+      nextBestQuestion: 'Tell us about the hardest system you\'ve had to migrate while it was live. What did you personally own?',
+      expectedSignal: 'Look for direct evidence of production ownership, rollback planning, live monitoring, incident handling, and technical tradeoffs.'
+    },
+    howItWasDecidedSteps: [
+      '1. Evidence quality & source grounding evaluated across 5 extracted items.',
+      '2. Target role requirements (Systems Thinking, Product Judgment) weighed against candidate profile.',
+      '3. 4 agent evaluations executed independently in strict isolation.',
+      '4. Inter-agent debate examined evidence gap around live DB migration [transcript-07].',
+      '5. Technical Agent confidence revised down (82% → 74%) based on debate challenge.',
+      '6. Final recommendation synthesized: Strong role relevance outweighs one testable evidence gap.'
+    ],
     agentPositions: [
       { name: 'Technical Agent', color: 'teal', initialScore: 82, revisedScore: 74 },
       { name: 'Experience Agent', color: 'violet', initialScore: 88, revisedScore: 88 },
