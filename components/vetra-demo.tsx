@@ -1,0 +1,56 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import { Canvas, useFrame } from '@react-three/fiber'
+import { Float, Line, OrbitControls, Stars } from '@react-three/drei'
+import { ArrowRight, BrainCircuit, Check, ChevronLeft, CircleDot, FileText, LockKeyhole, MessageSquareText, RotateCcw, Sparkles, Upload, UserRound, UsersRound, X } from 'lucide-react'
+import * as THREE from 'three'
+
+const agents = [
+  { name: 'Technical Agent', role: 'Systems & engineering', color: 'teal', score: 74, confidence: 'Medium', quote: 'Strong systems thinking, but distributed systems depth is unproven.' },
+  { name: 'Experience Agent', role: 'Product & collaboration', color: 'violet', score: 88, confidence: 'High', quote: 'Communicates complex ideas with unusual clarity.' },
+  { name: 'Growth Agent', role: 'Trajectory & potential', color: 'gold', score: 91, confidence: 'High', quote: 'The candidate has compounded scope every 18 months.' },
+  { name: 'Risk Agent', role: 'Unknowns & red flags', color: 'rose', score: 68, confidence: 'Medium', quote: 'One material gap: no evidence of owning a live migration.' },
+]
+
+function AICore() {
+  const group = useMemo(() => new THREE.Group(), [])
+  useFrame((_, delta) => { group.rotation.y += delta * 0.24; group.rotation.x = Math.sin(Date.now() * 0.0003) * 0.12 })
+  return <group ref={group}>
+    <mesh><icosahedronGeometry args={[1.05, 2]} /><meshStandardMaterial color="#8b7cff" emissive="#302b73" emissiveIntensity={2.4} wireframe /></mesh>
+    <mesh scale={0.56}><icosahedronGeometry args={[1, 2]} /><meshStandardMaterial color="#3de5d1" emissive="#0e776f" emissiveIntensity={4} /></mesh>
+    <Line points={[[0, -1.45, 0], [0, 1.45, 0]]} color="#3de5d1" lineWidth={1} transparent opacity={0.35} />
+  </group>
+}
+
+function CoreScene() {
+  return <div className="core-scene" aria-label="Animated VETRA intelligence core"><Canvas camera={{ position: [0, 0, 4.4], fov: 40 }} dpr={[1, 1.5]}><color attach="background" args={['#090b16']} /><ambientLight intensity={0.7} /><pointLight position={[2, 2, 3]} color="#3de5d1" intensity={18} /><pointLight position={[-2, -1, 2]} color="#8b7cff" intensity={14} /><Stars radius={5} depth={3} count={260} factor={1.5} saturation={0} fade speed={0.3} /><Float speed={1.1} rotationIntensity={0.3} floatIntensity={0.4}><AICore /></Float><OrbitControls enableZoom={false} enablePan={false} autoRotate autoRotateSpeed={0.35} /></Canvas><div className="core-caption"><span className="pulse-dot" /> live reasoning core</div></div>
+}
+
+function Progress({ step }: { step: number }) {
+  const labels = ['Start', 'Candidate', 'Analysis', 'Debate', 'Report']
+  return <div className="progress">{labels.map((label, i) => <div className={`progress-item ${i <= step ? 'active' : ''}`} key={label}><span>{i < step ? <Check size={12} /> : i === step ? <CircleDot size={12} /> : i + 1}</span>{label}</div>)}</div>
+}
+
+function Button({ children, onClick, variant = 'primary', disabled = false }: { children: React.ReactNode, onClick?: () => void, variant?: 'primary' | 'ghost', disabled?: boolean }) {
+  return <button className={`action-button ${variant}`} onClick={onClick} disabled={disabled}>{children}</button>
+}
+
+export default function VetraDemo() {
+  const [screen, setScreen] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [uploaded, setUploaded] = useState(false)
+  const [debated, setDebated] = useState(false)
+  const transition = (next: number) => { setBusy(true); window.setTimeout(() => { setBusy(false); setScreen(next) }, 850) }
+  return <main className="vetra-app">
+    <header className="topbar"><div className="brand"><span className="brand-mark"><BrainCircuit size={18} /></span><span>VETRA</span><small>candidate intelligence</small></div><div className="header-meta"><span className="status-live"><span className="pulse-dot" /> system online</span><span className="workspace">Workspace / Product hiring</span></div></header>
+    {screen > 0 && <Progress step={screen} />}
+    <div className="page-wrap">
+      {screen === 0 && <section className="hero-grid"><div className="hero-copy"><div className="eyebrow"><Sparkles size={14} /> a second opinion for every hire</div><h1>Hire with<br /><em>clarity.</em></h1><p className="hero-sub">VETRA brings independent AI perspectives into one considered decision. No black box scores. No groupthink. Just better reasoning.</p><div className="hero-actions"><Button onClick={() => transition(1)}>Start a candidate review <ArrowRight size={16} /></Button><span className="microcopy"><LockKeyhole size={12} /> private by design</span></div><div className="hero-stats"><div><strong>04</strong><span>independent agents</span></div><div><strong>01</strong><span>reasoned decision</span></div><div><strong>0%</strong><span>score averaging</span></div></div></div><CoreScene /></section>}
+      {screen === 1 && <section className="flow-section"><div className="section-heading"><div className="eyebrow">01 / candidate intake</div><h2>Give the agents<br /><em>something real.</em></h2><p>Drop a resume and a role brief. VETRA will build a shared context before each agent forms an independent view.</p></div><div className="intake-grid"><div className={`upload-zone ${uploaded ? 'uploaded' : ''}`} onClick={() => setUploaded(true)} role="button" tabIndex={0}><div className="upload-icon">{uploaded ? <Check /> : <Upload />}</div><h3>{uploaded ? 'Candidate packet ready' : 'Drop candidate materials'}</h3><p>{uploaded ? 'maya-chen-resume.pdf · 2 pages' : 'Resume, portfolio, or interview notes'}</p>{!uploaded && <span className="browse">browse files <ArrowRight size={13} /></span>}</div><div className="role-card"><div className="card-label"><FileText size={14} /> role brief</div><h3>Senior Product Engineer</h3><p>Build the operating system for a new category of creative tools. You will shape foundational systems and the team around them.</p><div className="tag-row"><span>Systems thinking</span><span>Product sense</span><span>Technical leadership</span></div><button className="edit-link"><RotateCcw size={13} /> use another brief</button></div></div><div className="flow-footer"><button className="back-link" onClick={() => setScreen(0)}><ChevronLeft size={15} /> back</button><Button onClick={() => transition(2)} disabled={!uploaded}>Build candidate profile <ArrowRight size={16} /></Button></div></section>}
+      {screen === 2 && <section className="flow-section"><div className="section-heading split"><div><div className="eyebrow">02 / independent analysis</div><h2>Four lenses.<br /><em>One candidate.</em></h2></div><div className="candidate-chip"><UserRound size={15} /><span>Maya Chen</span><small>Senior Product Engineer</small></div></div><div className="agent-grid">{agents.map((agent, i) => <article className={`agent-card ${agent.color}`} key={agent.name}><div className="agent-top"><span className="agent-orb" /><span className="agent-lock"><LockKeyhole size={12} /> locked view</span></div><h3>{agent.name}</h3><p className="agent-role">{agent.role}</p><div className="meter-label"><span>confidence</span><strong>{agent.score}%</strong></div><div className="meter"><i style={{ width: `${agent.score}%` }} /></div><p className="quote">“{agent.quote}”</p><span className="confidence">{agent.confidence} confidence</span></article>)}</div><div className="notice"><LockKeyhole size={15} /><span>Agents have not seen each other&apos;s opinions. Their initial views are independent.</span></div><div className="flow-footer"><button className="back-link" onClick={() => setScreen(1)}><ChevronLeft size={15} /> back</button><Button onClick={() => transition(3)}>Open the debate <MessageSquareText size={16} /></Button></div></section>}
+      {screen === 3 && <section className="flow-section"><div className="section-heading"><div className="eyebrow">03 / agent debate</div><h2>Where opinions<br /><em>get sharper.</em></h2><p>Agents can challenge evidence, expose gaps, and revise their confidence. The decision is shaped here — not averaged.</p></div><div className="debate-layout"><div className="debate-thread"><div className="thread-line" />{[ ['Experience Agent', 'The portfolio shows strong product judgment. I would move forward.', 'violet'], ['Risk Agent', 'Agreed on judgment. But the migration gap needs a direct probe.', 'rose'], ['Technical Agent', 'That gap is material. Revising confidence from 82% to 74%.', 'teal'] ].map(([name, text, color], i) => <div className="message" key={name}><span className={`message-avatar ${color}`}>{i === 0 ? 'E' : i === 1 ? 'R' : 'T'}</span><div><div className="message-meta"><strong>{name}</strong><span>00:0{i + 3}</span></div><p>{text}</p>{i === 2 && <span className="revision"><RotateCcw size={12} /> confidence revised · 82% → 74%</span>}</div></div>)}</div><aside className="debate-aside"><div className="card-label"><UsersRound size={14} /> debate protocol</div><h3>Evidence over consensus.</h3><p>Every claim must point back to candidate evidence. Agents can change their minds, but never hide why.</p><div className="debate-rule"><span>3</span><small>claims surfaced</small></div><div className="debate-rule"><span>1</span><small>confidence revised</small></div></aside></div><div className="flow-footer"><button className="back-link" onClick={() => setScreen(2)}><ChevronLeft size={15} /> back</button><Button onClick={() => { setDebated(true); transition(4) }}>Synthesize final report <ArrowRight size={16} /></Button></div></section>}
+      {screen === 4 && <section className="flow-section report-section"><div className="report-top"><div><div className="eyebrow">04 / final decision</div><h2>Proceed to<br /><em>conversation.</em></h2><p>VETRA recommends advancing Maya Chen to a structured technical interview.</p></div><div className="recommendation"><span>recommendation</span><strong>ADVANCE</strong><small>reasoning-based · not an average</small></div></div><div className="report-grid"><div className="report-card"><div className="card-label"><Sparkles size={14} /> final reasoning</div><p>Across independent views, Maya demonstrates the product judgment and trajectory required for this role. The migration gap is real, but it is specific, testable, and best resolved in conversation — not used as a proxy for potential.</p><div className="next-question"><span>next best question</span><strong>“Tell us about the hardest system you&apos;ve had to migrate while it was live.”</strong></div></div><div className="report-card positions"><div className="card-label"><UsersRound size={14} /> agent positions</div>{agents.map(a => <div className="position" key={a.name}><span className={`mini-dot ${a.color}`} /><span>{a.name}</span><strong>{a.score}%</strong></div>)}</div></div><div className="report-footer"><button className="back-link" onClick={() => setScreen(0)}><X size={15} /> close review</button><Button variant="ghost" onClick={() => { setScreen(0); setUploaded(false); setDebated(false) }}>Start another review <ArrowRight size={16} /></Button></div></section>}
+    </div>{busy && <div className="transition-overlay"><div className="loader-core"><span /><span /><span /></div><p>{screen === 0 ? 'Parsing candidate…' : screen === 1 ? 'Building profile…' : screen === 2 ? 'Independent analysis…' : screen === 3 ? 'Debate initiated…' : 'Final decision…'}</p></div>}
+  </main>
+}
